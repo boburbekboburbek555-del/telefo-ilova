@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Admin panel</title>
+  <style>
+    :root { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #172033; background: #f5f7fb; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-width: 320px; }
+    button, input { font: inherit; }
+    .topbar { height: 72px; display: flex; align-items: center; justify-content: space-between; padding: 0 max(24px, calc((100% - 1120px) / 2)); background: #fff; border-bottom: 1px solid #e8ebf2; }
+    .brand { display: flex; align-items: center; gap: 12px; font-weight: 750; }
+    .brand-mark { width: 38px; height: 38px; display: grid; place-items: center; color: #fff; background: #315ce8; border-radius: 12px; }
+    .top-actions { display: flex; align-items: center; gap: 10px; }
+    .user-email { color: #788297; font-size: 13px; }
+    .small-button { min-height: 38px; padding: 0 12px; color: #5d677b; background: #eef1f6; border: 0; border-radius: 8px; font-weight: 700; cursor: pointer; }
+    main { width: min(1120px, calc(100% - 48px)); margin: 48px auto; }
+    h1 { margin: 0; font-size: clamp(27px, 4vw, 36px); }
+    .subtitle { color: #788297; }
+    .question-list { display: grid; gap: 12px; margin-top: 24px; }
+    .question-card { display: grid; gap: 10px; padding: 18px; background: #fff; border: 1px solid #e8ebf2; border-radius: 14px; }
+    .question-meta { color: #788297; font-size: 12px; }
+    .question-card img { width: 100%; max-height: 360px; object-fit: contain; border-radius: 10px; background: #f8f9fc; }
+    .empty { padding: 55px 20px; color: #788297; background: #fff; border: 1px solid #e8ebf2; border-radius: 14px; text-align: center; }
+    .auth-screen { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 20px; background: #f5f7fb; }
+    .auth-screen.hidden { display: none; }
+    .auth-card { width: min(420px, 100%); padding: 28px; background: #fff; border: 1px solid #e8ebf2; border-radius: 17px; box-shadow: 0 18px 50px rgb(22 37 74 / 10%); }
+    .auth-card h1 { font-size: 24px; }
+    .auth-card p { color: #788297; }
+    .field { margin-bottom: 18px; }
+    label { display: block; margin-bottom: 8px; font-size: 13px; font-weight: 650; }
+    input { width: 100%; height: 45px; padding: 0 13px; border: 1px solid #dfe4ee; border-radius: 9px; }
+    .primary-button { width: 100%; min-height: 46px; color: #fff; background: #315ce8; border: 0; border-radius: 9px; font-weight: 700; cursor: pointer; }
+    .notice { position: fixed; right: 24px; bottom: 24px; max-width: calc(100% - 48px); padding: 13px 17px; color: #fff; background: #26334c; border-radius: 10px; opacity: 0; pointer-events: none; }
+    .notice.visible { opacity: 1; }
+    .notice.error { background: #a83232; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">A</span>
+      Admin panel
+    </div>
+    <div class="top-actions">
+      <span class="user-email" id="user-email"></span>
+      <button class="small-button" id="logout-button" type="button">Chiqish</button>
+    </div>
+  </header>
+
+  <main>
+    <h1>Kelgan savollar</h1>
+    <p class="subtitle">Foydalanuvchilar yuborgan savollar va rasmlar</p>
+    <div class="question-list" id="question-list">Savollar yuklanmoqda...</div>
+  </main>
+
+  <div class="auth-screen" id="auth-screen">
+    <div class="auth-card">
+      <h1>Admin kirish</h1>
+      <p>Administrator hisobingiz bilan kiring</p>
+      <form id="auth-form">
+        <div class="field">
+          <label for="auth-phone">Telefon raqam</label>
+          <input id="auth-phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+998901234567" required>
+        </div>
+        <div class="field" id="otp-field" hidden>
+          <label for="auth-otp">SMS kod</label>
+          <input id="auth-otp" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
+        </div>
+        <button class="primary-button" id="auth-submit" type="submit">SMS kod yuborish</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="notice" id="notice" role="status"></div>
+
+  <script>
+    const SUPABASE_URL = "https://lrclrhkralxtlhdcoulv.supabase.co";
+    const SUPABASE_KEY = "sb_publishable_TaZ6dzE2zXsUOcxbnKbsIg_ORQupHAT";
+    const AUTH_URL = `${SUPABASE_URL}/auth/v1`;
+    const SESSION_KEY = "sb-lrclrhkralxtlhdcoulv-auth-token";
+    const authScreen = document.querySelector("#auth-screen");
+    const authForm = document.querySelector("#auth-form");
+    const authSubmit = document.querySelector("#auth-submit");
+    const authPhone = document.querySelector("#auth-phone");
+    const otpField = document.querySelector("#otp-field");
+    const authOtp = document.querySelector("#auth-otp");
+    const userEmail = document.querySelector("#user-email");
+    const logoutButton = document.querySelector("#logout-button");
+    const questionList = document.querySelector("#question-list");
+    const notice = document.querySelector("#notice");
+    let session = null;
+    let noticeTimeout;
+
+    function showNotice(message, isError = false) {
+      clearTimeout(noticeTimeout);
+      notice.textContent = message;
+      notice.classList.toggle("error", isError);
+      notice.classList.add("visible");
+      noticeTimeout = setTimeout(() => notice.classList.remove("visible"), 3000);
+    }
+
+    async function api(path, options = {}) {
+      const response = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+        ...options,
+        headers: {
+          apikey: SUPABASE_KEY,
+          Authorization: `Bearer ${session.access_token}`,
+          ...(options.headers || {})
+        }
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || `HTTP ${response.status}`);
+      return result;
+    }
+
+    async function loadQuestions() {
+      questionList.textContent = "Savollar yuklanmoqda...";
+      try {
+        const questions = await api("questions?select=id,submitter_name,submitter_phone,question,image_url,status,created_at&order=created_at.desc");
+        questionList.replaceChildren();
+        if (!Array.isArray(questions) || questions.length === 0) {
+          questionList.innerHTML = '<div class="empty">Hozircha savol yo‘q.</div>';
+          return;
+        }
+        questions.forEach((item) => {
+          const card = document.createElement("article");
+          card.className = "question-card";
+          const meta = document.createElement("div");
+          meta.className = "question-meta";
+          meta.textContent = `${item.submitter_name || "Foydalanuvchi"}${item.submitter_phone ? " • " + item.submitter_phone : ""} • ${new Date(item.created_at).toLocaleString("uz-UZ")}`;
+          const text = document.createElement("div");
+          text.textContent = item.question;
+          card.append(meta, text);
+          if (item.image_url) {
+            const image = document.createElement("img");
+            image.src = item.image_url;
+            image.alt = "Savolga biriktirilgan rasm";
+            card.append(image);
+          }
+          questionList.append(card);
+        });
+      } catch (error) {
+        showNotice(error.message, true);
+        questionList.innerHTML = '<div class="empty">Savollarni yuklab bo‘lmadi.</div>';
+      }
+    }
+
+    async function applySession(nextSession) {
+      session = nextSession;
+      localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+      const profile = await api(`profiles?select=is_admin&id=eq.${encodeURIComponent(session.user.id)}`);
+      if (!Array.isArray(profile) || profile[0]?.is_admin !== true) {
+        localStorage.removeItem(SESSION_KEY);
+        session = null;
+        window.location.replace("index.html");
+        return;
+      }
+      userEmail.textContent = session.user.user_metadata?.full_name || session.user.phone || "";
+      authScreen.classList.add("hidden");
+      await loadQuestions();
+    }
+
+    async function restoreSession() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(SESSION_KEY) || "null");
+        if (!saved) {
+          authScreen.classList.remove("hidden");
+          return;
+        }
+        const response = await fetch(`${AUTH_URL}/user`, {
+          headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${saved.access_token}` }
+        });
+        if (!response.ok) throw new Error("Tizimga qayta kirish kerak");
+        const user = await response.json();
+        await applySession({ ...saved, user });
+      } catch (error) {
+        localStorage.removeItem(SESSION_KEY);
+        authScreen.classList.remove("hidden");
+        showNotice(error.message, true);
+      }
+    }
+
+    authForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      authSubmit.disabled = true;
+      try {
+        const phone = authPhone.value.trim();
+        if (!phone) throw new Error("Telefon raqamini kiriting.");
+        if (otpField.hidden) {
+          const response = await fetch(`${AUTH_URL}/otp`, {
+            method: "POST",
+            headers: { apikey: SUPABASE_KEY, "Content-Type": "application/json" },
+            body: JSON.stringify({ phone })
+          });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.msg || result.message || "SMS yuborilmadi");
+          otpField.hidden = false;
+          authOtp.required = true;
+          authPhone.readOnly = true;
+          authSubmit.textContent = "SMS kodni tasdiqlash";
+          authOtp.focus();
+          showNotice("SMS kod yuborildi.");
+        } else {
+          const response = await fetch(`${AUTH_URL}/verify`, {
+            method: "POST",
+            headers: { apikey: SUPABASE_KEY, "Content-Type": "application/json" },
+            body: JSON.stringify({ phone, token: authOtp.value.trim(), type: "sms" })
+          });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.msg || result.message || "Kod noto‘g‘ri");
+          await applySession(result);
+          authForm.reset();
+        }
+      } catch (error) {
+        showNotice(error.message, true);
+      } finally {
+        authSubmit.disabled = false;
+      }
+    });
+
+    logoutButton.addEventListener("click", () => {
+      localStorage.removeItem(SESSION_KEY);
+      window.location.replace("index.html");
+    });
+
+    restoreSession();
+  </script>
+</body>
+</html>
